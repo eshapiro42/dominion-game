@@ -56,33 +56,28 @@ def join_room(data):
     username = data['username']
     room = data['room']
     sid = request.sid
+    try:
+        game = games[room]
+    except KeyError:
+        return False
     # If the user is already in the room, reject them
     if username in connected_players[room]:
         socketio.send(f'A player with that username has already joined the game.', to=sid)
         return False
-    # Add the user to the room
-    flask_socketio.join_room(room)
-    sids[sid] = (room, data)
-    connected_players[room].append(username)
     try:
         # Add the player to the game
-        game = games[room]
-        game.kill_scheduled = False # Cancel erasure of the game if necessary
         game_startable_before = game.startable
         game.add_player(username, sid)
-        socketio.emit("players in room", game.future_player_names, room=room)
-        socketio.send(f'{username} has entered room {room}.\n', room=room)
-        # If the game just became startable, push an event
-        game_startable_after = game.startable
-        if game_startable_after != game_startable_before:
-            socketio.emit('game startable', room=room)
-        return True # This activates the client's joined_room() callback
     except GameStartedError:
         if username in disconnected_players[room]:
-            disconnected_players[room].remove(username)
             # Find the player object and set its sid
             for player in game.players:
                 if player.name == username:
+                    disconnected_players[room].remove(username)
+                    flask_socketio.join_room(room)
+                    sids[sid] = (room, data)
+                    connected_players[room].append(username)
+                    game.kill_scheduled = False # Cancel erasure of the game if necessary
                     player.sid = sid
                     socketio.send(f"{username} has rejoined game {room}.\n", room=room)
                     print(f"New sid for player {username}: {sid}")
@@ -91,11 +86,20 @@ def join_room(data):
                     socketio.emit("current player", data=game.current_turn.player.name, to=sid)
                     refresh_heartbeat(room)
                     return True # This activates the client's joined_room() callback
-        else:
-            socketio.send(f'The game has already started.\n', sid=sid)
-            return False
-    except KeyError:
+        socketio.send(f'The game has already started.\n', to=sid)
         return False
+    # Add the user to the room
+    flask_socketio.join_room(room)
+    sids[sid] = (room, data)
+    connected_players[room].append(username)
+    game.kill_scheduled = False # Cancel erasure of the game if necessary
+    socketio.emit("players in room", game.future_player_names, room=room)
+    socketio.send(f'{username} has entered room {room}.\n', room=room)
+    # If the game just became startable, push an event
+    game_startable_after = game.startable
+    if game_startable_after != game_startable_before:
+        socketio.emit('game startable', room=room)
+    return True # This activates the client's joined_room() callback
 
 @socketio.on('create room')
 def create_room(data):
